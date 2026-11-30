@@ -461,3 +461,20 @@ cpp_unittest(
         "//watchman/test/lib:lib",
     ],
 )
+
+cpp_unittest(
+    name = "watchman_config",
+    srcs = ["WatchmanConfigTest.cpp"],
+    network_access = network_access_utils.none(),
+    supports_static_listing = False,
+    deps = [
+        "fbsource//xplat/folly:file_util",
+        "fbsource//xplat/folly:portability",
+        "fbsource//xplat/folly:scope_guard",
+        "fbsource//xplat/folly/portability:gtest",
+        "fbsource//xplat/folly/portability:stdlib",
+        "fbsource//xplat/folly/testing:test_util",
+        "//watchman:config",
+        "//watchman:string",
+    ],
+)
