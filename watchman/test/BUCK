@@ -126,6 +126,7 @@ cpp_unittest(
     deps = [
         "fbsource//xplat/folly:scope_guard",
         "fbsource//xplat/folly/portability:gtest",
+        "//watchman:config",
         "//watchman:perf_sample",
         "//watchman/thirdparty/jansson:jansson",
     ],
