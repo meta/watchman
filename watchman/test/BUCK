@@ -447,3 +447,17 @@ cpp_unittest(
         "//watchman/test/lib:lib",
     ],
 )
+
+cpp_unittest(
+    name = "crawl_other_mounts",
+    srcs = ["CrawlOtherMountsTest.cpp"],
+    network_access = network_access_utils.none(),
+    supports_static_listing = False,
+    deps = [
+        "fbsource//xplat/folly/portability:gtest",
+        "//watchman:inmemoryview",
+        "//watchman:query",
+        "//watchman:root",
+        "//watchman/test/lib:lib",
+    ],
+)
