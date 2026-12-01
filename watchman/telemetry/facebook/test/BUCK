@@ -28,7 +28,6 @@ cpp_unittest(
         "TULIPV2_CONFIG_DIR": "$(location //dsi/logger/configs/GeneratedWatchmanEventsLoggerConfig:materialized_json)",
     },
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/json:dynamic",
         "fbsource//xplat/folly/portability:gtest",

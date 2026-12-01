@@ -10,7 +10,6 @@ cpp_unittest(
         "ArtTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//third-party/fmt:fmt",
         "fbsource//xplat/folly/logging:logging",
@@ -25,7 +24,6 @@ cpp_unittest(
         "IgnoreTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/logging:logging",
         "fbsource//xplat/folly/portability:gtest",
@@ -57,7 +55,6 @@ cpp_unittest(
     name = "failstostart",
     srcs = ["FailsToStartViewTest.cpp"],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/executors:manual_executor",
         "fbsource//xplat/folly/portability:gtest",
@@ -75,7 +72,6 @@ cpp_unittest(
     name = "json",
     srcs = ["JsonTest.cpp"],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "//watchman/thirdparty/jansson:jansson",
     ],
@@ -85,7 +81,6 @@ cpp_unittest(
     name = "serde",
     srcs = ["SerdeTest.cpp"],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "//watchman:serde",
@@ -107,7 +102,6 @@ cpp_unittest(
         "PendingCollectionTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/logging:logging",
         "fbsource//xplat/folly/portability:gtest",
@@ -122,7 +116,6 @@ cpp_unittest(
         "PerfSampleTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly:scope_guard",
         "fbsource//xplat/folly/portability:gtest",
@@ -138,7 +131,6 @@ cpp_unittest(
         "FSDetectTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "//watchman/fs:fd",
@@ -149,7 +141,6 @@ cpp_unittest(
     name = "clockspec",
     srcs = ["ClockSpecTest.cpp"],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//third-party/fmt:fmt",
         "fbsource//xplat/folly/portability:gtest",
@@ -164,7 +155,6 @@ cpp_unittest(
         "StringTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "//watchman:string",
@@ -175,7 +165,6 @@ cpp_unittest(
     name = "structured_logger_exit",
     srcs = ["StructuredLoggerExitTest.cpp"],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "//watchman/telemetry:telemetry",
@@ -186,7 +175,6 @@ cpp_unittest(
     name = "log",
     srcs = ["LogTest.cpp"],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "//watchman:logging",
@@ -199,7 +187,6 @@ cpp_unittest(
         "BserTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//third-party/fmt:fmt",
         "fbsource//xplat/folly:scope_guard",
@@ -217,7 +204,6 @@ cpp_unittest(
         "WildmatchTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly:string",
         "fbsource//xplat/folly/portability:gtest",
@@ -233,7 +219,6 @@ cpp_unittest(
         "ChildProcTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "fbsource//xplat/folly/portability:windows",  # @manual
@@ -248,7 +233,6 @@ cpp_unittest(
         "ResultTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "fbsource//xplat/folly/test:test_utils",
@@ -260,7 +244,6 @@ cpp_unittest(
     name = "ringbuffer",
     srcs = ["RingBufferTest.cpp"],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "//watchman:util",
@@ -273,7 +256,6 @@ cpp_unittest(
         "CacheTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/executors:manual_executor",
         "fbsource//xplat/folly/init:init",
@@ -288,7 +270,6 @@ cpp_unittest(
         "MapUtilTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "//watchman:string",
@@ -302,7 +283,6 @@ cpp_unittest(
         "MercurialTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "//watchman:scm",
@@ -315,7 +295,6 @@ cpp_unittest(
         "LocalSavedStateInterfaceTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "fbsource//xplat/folly/test:test_utils",
@@ -350,7 +329,6 @@ cpp_unittest(
         "ReturnOnlyFilesTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gmock",
         "fbsource//xplat/folly/portability:gtest",
@@ -367,7 +345,6 @@ cpp_unittest(
         "SuffixQueryTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gmock",
         "fbsource//xplat/folly/portability:gtest",
@@ -384,7 +361,6 @@ cpp_unittest(
         "CloseRandomFdsTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:fcntl",
         "fbsource//xplat/folly/portability:gtest",
@@ -399,7 +375,6 @@ cpp_unittest(
         "PathUtilsTest.cpp",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly:exception",
         "fbsource//xplat/folly:file_util",
@@ -421,7 +396,6 @@ cpp_unittest(
         "ovr_config//os:linux",
     ],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/io:fs_util",
         "fbsource//xplat/folly/portability:gtest",
