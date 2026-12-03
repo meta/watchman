@@ -427,7 +427,6 @@ cpp_unittest(
     name = "crawl_other_mounts",
     srcs = ["CrawlOtherMountsTest.cpp"],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "//watchman:inmemoryview",
@@ -441,7 +440,6 @@ cpp_unittest(
     name = "watchman_config",
     srcs = ["WatchmanConfigTest.cpp"],
     network_access = network_access_utils.none(),
-    supports_static_listing = False,
     deps = [
         "fbsource//xplat/folly:file_util",
         "fbsource//xplat/folly:portability",
