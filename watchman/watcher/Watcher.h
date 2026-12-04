@@ -7,6 +7,7 @@
 
 #pragma once
 #include <folly/futures/Future.h>
+#include <chrono>
 #include <stdexcept>
 #include "watchman/PendingCollection.h"
 #include "watchman/fs/DirHandle.h"
@@ -73,6 +74,14 @@ class Watcher : public std::enable_shared_from_this<Watcher> {
   virtual folly::SemiFuture<folly::Unit> flushPendingEvents() {
     return folly::SemiFuture<folly::Unit>::makeEmpty();
   }
+
+  /**
+   * Called when a cookie sync that began at `syncStart` timed out. A watcher
+   * whose event source can stop delivering events without reporting an error
+   * can check for that here and restart it.
+   */
+  virtual void cookieSyncTimedOut(
+      std::chrono::steady_clock::time_point /*syncStart*/) {}
 
   // Initiate an OS-level watch on the provided file
   virtual bool startWatchFile(watchman_file* file);

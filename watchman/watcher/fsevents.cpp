@@ -44,6 +44,11 @@ constexpr inline size_t kMaxExclusions = 8;
 // drop them again during the replay; after this many tries a crawl is cheaper.
 constexpr inline int kMaxResyncAttempts = 3;
 
+// How long a cookie sync must wait without any event before the stream counts
+// as silent. Shorter sync timeouts cannot tell a silent stream from a slow
+// fseventsd, and replacing a healthy stream costs a recrawl.
+constexpr inline std::chrono::seconds kMinSilenceBeforeReplacing{5};
+
 struct CFDeleter {
   void operator()(CFTypeRef ref) {
     CFRelease(ref);
@@ -203,6 +208,9 @@ void FSEventsWatcher::fse_callback(
   std::vector<watchman_fsevent> items;
   auto watcher = stream->watcher;
 
+  watcher->streamActiveAt_.store(
+      std::chrono::steady_clock::now().time_since_epoch().count(),
+      std::memory_order_release);
   stream->watcher->totalEventsSeen_.fetch_add(
       numEvents, std::memory_order_relaxed);
   if (stream->watcher->ringBuffer_) {
@@ -561,6 +569,9 @@ void FSEventsWatcher::FSEventsThread(const std::shared_ptr<Root>& root) {
     if (fdref) {
       CFFileDescriptorInvalidate(fdref.get());
     }
+    if (requestSource_) {
+      CFRunLoopSourceInvalidate(requestSource_);
+    }
   };
   auto fdctx = CFFileDescriptorContext();
 
@@ -591,6 +602,21 @@ void FSEventsWatcher::FSEventsThread(const std::shared_ptr<Root>& root) {
       CFRunLoopAddSource(
           CFRunLoopGetCurrent(), fdsrc.get(), kCFRunLoopDefaultMode);
     }
+
+    auto requestCtx = CFRunLoopSourceContext();
+    requestCtx.info = this;
+    requestCtx.perform = performRequests;
+    requestSource_ = CFRunLoopSourceCreate(nullptr, 0, &requestCtx);
+    if (!requestSource_) {
+      root->failure_reason =
+          w_string("CFRunLoopSourceCreate failed", W_STRING_UNICODE);
+      logf(ERR, "fse_thread failed: CFRunLoopSourceCreate");
+      return;
+    }
+    CFRunLoopAddSource(
+        CFRunLoopGetCurrent(), requestSource_, kCFRunLoopDefaultMode);
+    runLoop_ = static_cast<CFRunLoopRef>(
+        const_cast<void*>(CFRetain(CFRunLoopGetCurrent())));
 
     stream_ = fse_stream_make(
         root, this, kFSEventStreamEventIdSinceNow, root->failure_reason);
@@ -651,7 +677,14 @@ FSEventsWatcher::FSEventsWatcher(
   }
 }
 
-FSEventsWatcher::~FSEventsWatcher() = default;
+FSEventsWatcher::~FSEventsWatcher() {
+  if (requestSource_) {
+    CFRelease(requestSource_);
+  }
+  if (runLoop_) {
+    CFRelease(runLoop_);
+  }
+}
 
 bool FSEventsWatcher::start(const std::shared_ptr<Root>& root) {
   // Spin up the fsevents processing thread; it owns a ref on the root
@@ -744,6 +777,90 @@ folly::SemiFuture<folly::Unit> FSEventsWatcher::flushPendingEvents() {
   wlock->syncs.push_back(std::move(p));
   fseCond_.notify_one();
   return std::move(f);
+}
+
+void FSEventsWatcher::cookieSyncTimedOut(
+    std::chrono::steady_clock::time_point syncStart) {
+  if (std::chrono::steady_clock::now() - syncStart <
+      kMinSilenceBeforeReplacing) {
+    return;
+  }
+  if (streamActiveAt_.load(std::memory_order_acquire) >=
+      syncStart.time_since_epoch().count()) {
+    // Events are arriving, so the sync is slow for another reason, such as a
+    // long crawl, or the stream was replaced after the sync began. A new
+    // stream would not help.
+    return;
+  }
+  // Writing the cookie file produced no event at all. The stream can go
+  // silent without an error, for example when fseventsd exits and launchd
+  // restarts it, and it never recovers on its own.
+  if (!replaceStreamRequested_.exchange(true)) {
+    wakeFSEventsThread();
+  }
+}
+
+void FSEventsWatcher::wakeFSEventsThread() {
+  auto wlock = items_.lock();
+  if (requestSource_) {
+    CFRunLoopSourceSignal(requestSource_);
+    CFRunLoopWakeUp(runLoop_);
+  }
+}
+
+void FSEventsWatcher::performRequests(void* info) {
+  auto watcher = static_cast<FSEventsWatcher*>(info);
+
+  std::vector<folly::Promise<folly::Unit>> silenced;
+  std::swap(silenced, *watcher->silenceRequests_.lock());
+  if (!silenced.empty()) {
+    FSEventStreamStop(watcher->stream_->stream);
+    for (auto& promise : silenced) {
+      promise.setValue();
+    }
+  }
+
+  if (watcher->replaceStreamRequested_.exchange(false)) {
+    watcher->replaceSilentStream();
+  }
+}
+
+void FSEventsWatcher::replaceSilentStream() {
+  auto root = stream_->root.lock();
+  if (!root) {
+    return;
+  }
+
+  std::optional<w_string> failure_reason;
+  auto replacement = fse_stream_make(
+      root, this, kFSEventStreamEventIdSinceNow, failure_reason);
+  if (!replacement) {
+    logf(
+        ERR,
+        "Failed to replace the silent fsevent stream ({}), will try again "
+        "after the next sync timeout\n",
+        failure_reason ? *failure_reason : w_string{});
+    return;
+  }
+  if (!FSEventStreamStart(replacement->stream)) {
+    logf(
+        ERR,
+        "FSEventStreamStart failed while replacing the silent fsevent "
+        "stream, will try again after the next sync timeout\n");
+    return;
+  }
+
+  logf(
+      ERR,
+      "fsevent stream delivered no events during a sync that timed out, "
+      "so it was replaced\n");
+  std::swap(stream_, replacement);
+  streamActiveAt_.store(
+      std::chrono::steady_clock::now().time_since_epoch().count(),
+      std::memory_order_release);
+  // The new stream only reports changes from now on; a crawl finds the ones
+  // the old stream missed.
+  root->scheduleRecrawl("the fsevent stream stopped delivering events");
 }
 
 Watcher::WaitNotifyResult FSEventsWatcher::waitNotify(int timeoutms) {
@@ -978,6 +1095,37 @@ UntypedResponse FSEventsWatcher::cmd_debug_fsevents_inject_drop(
 W_CMD_REG(
     "debug-fsevents-inject-drop",
     FSEventsWatcher::cmd_debug_fsevents_inject_drop,
+    CMD_DAEMON,
+    w_cmd_realpath_root);
+
+// A helper command to test recovery from a stream that stops delivering
+// events without reporting an error, as streams do when fseventsd exits.
+// Stops the stream behind the watcher's back.
+UntypedResponse FSEventsWatcher::cmd_debug_fsevents_silence_stream(
+    Client* client,
+    const json_ref& args) {
+  if (json_array_size(args) != 2) {
+    throw ErrorResponse(
+        "wrong number of arguments for 'debug-fsevents-silence-stream'");
+  }
+
+  auto root = resolveRoot(client, args);
+
+  auto watcher = watcherFromRoot(root);
+  if (!watcher) {
+    throw ErrorResponse("root is not using the fsevents watcher");
+  }
+
+  auto [promise, future] = folly::makePromiseContract<folly::Unit>();
+  watcher->silenceRequests_.lock()->push_back(std::move(promise));
+  watcher->wakeFSEventsThread();
+  std::move(future).get(std::chrono::seconds(10));
+
+  return UntypedResponse{};
+}
+W_CMD_REG(
+    "debug-fsevents-silence-stream",
+    FSEventsWatcher::cmd_debug_fsevents_silence_stream,
     CMD_DAEMON,
     w_cmd_realpath_root);
 
