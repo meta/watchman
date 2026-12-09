@@ -61,7 +61,6 @@ static HashValue hashStream(
   HashValue result;
   uint8_t buf[8192];
 
-
 #ifndef _WIN32
   SHA_CTX ctx;
   SHA1_Init(&ctx);
@@ -135,7 +134,6 @@ static HashValue hashStream(
   return result;
 }
 
-
 HashValue ContentHashCache::computeHashImmediate(const char* fullPath) {
   auto stm = w_stm_open(fullPath, O_RDONLY);
   if (!stm) {
@@ -154,8 +152,7 @@ HashValue ContentHashCache::computeHashNoFollow(const char* fullPath) {
   auto info = fd.getInfo();
 
   if (!info.isFile()) {
-    throw std::system_error(
-        std::make_error_code(std::errc::invalid_argument));
+    throw std::system_error(std::make_error_code(std::errc::invalid_argument));
   }
 
   return hashStream(w_stm_fdopen(std::move(fd)), fullPath);

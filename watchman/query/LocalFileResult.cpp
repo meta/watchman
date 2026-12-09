@@ -133,10 +133,11 @@ void LocalFileResult::batchFetchProperties(
       // Only compute content hashes for regular files. This matches
       // InMemoryFileResult semantics and prevents following symlinks.
       if (!localFile->info_->isFile()) {
-        localFile->contentSha1_ = makeResultWith([]() -> FileResult::ContentHash {
-          throw std::system_error(
-              std::make_error_code(std::errc::is_a_directory));
-        });
+        localFile->contentSha1_ =
+            makeResultWith([]() -> FileResult::ContentHash {
+              throw std::system_error(
+                  std::make_error_code(std::errc::is_a_directory));
+            });
       } else {
         // TODO: find a way to reference a ContentHashCache instance
         // that will work with !InMemoryView based views.
