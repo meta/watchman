@@ -640,6 +640,12 @@ cpp_library(
 )
 
 cpp_library(
+    name = "eden_sha1",
+    headers = ["watcher/EdenSha1.h"],
+    exported_deps = [":query"],
+)
+
+cpp_library(
     name = "parse",
     srcs = [
         "query/TermRegistry.cpp",
@@ -894,6 +900,7 @@ cpp_library(
         ":client_context",
         ":config",
         ":connect",
+        ":eden_sha1",
         ":errors",
         ":flag_map",
         ":inmemoryview",
