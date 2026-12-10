@@ -295,7 +295,12 @@ cpp_unittest(
     ],
     network_access = network_access_utils.none(),
     deps = [
+        "fbsource//xplat/folly:file_util",
+        "fbsource//xplat/folly:scope_guard",
         "fbsource//xplat/folly/portability:gtest",
+        "fbsource//xplat/folly/portability:stdlib",
+        "fbsource//xplat/folly/testing:test_util",
+        "//watchman:config",
         "//watchman:scm",
     ],
 )
