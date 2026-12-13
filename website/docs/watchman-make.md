@@ -103,33 +103,33 @@ changed that have filenames that match either of the patterns `*.c` or `*.h` at
 any level in the directory tree. When it triggers, `watchman-make` will execute
 `my_script.sh`.
 
-### Restarting a Command
+### Restart Commands
 
-`--run` waits for your script to finish, so it cannot be used directly with a
-command that keeps running, such as a development server. Use `--restart` for
-those:
+Targets and run scripts are expected to finish, so they are not suitable for a
+command that keeps running, such as a development server. As an alternative, you
+can provide a command which `watchman-make` will start right away and then
+restart when changes are detected.
 
 ```bash
 $ watchman-make -p '**/*.py' --restart 'python -m main'
-# Relative to /Users/wez/myproject
-# Changes to files matching **/*.py will restart `python -m main`
-# Start: `python -m main`
-# waiting for changes
 ```
 
-The command is started right away, without waiting for a change, and its output
-is passed through to your terminal session. When a change is triggered,
-`watchman-make` stops the command and starts it again. Pressing Ctrl-C stops
-both.
+The above will start `python -m main` as soon as the watch is established,
+without waiting for a change, with its output being passed through to your
+terminal session. Whenever files are changed that have filenames that match the
+pattern `*.py` at any level in the directory tree, `watchman-make` will stop the
+command, wait for it to exit and then start it again. Pressing Ctrl-C will stop
+both `watchman-make` and the command.
 
-To stop the command, `watchman-make` sends `SIGTERM` to it and to every process
-that it started, and follows up with `SIGKILL` if any of them are still running
-after 5 seconds. On Windows the process tree is terminated immediately.
+To stop the command, `watchman-make` will send `SIGTERM` to its process group,
+followed by `SIGKILL` if any process in the group is still running after 5
+seconds. On Windows, the command and the processes that it started will be
+terminated forcefully, with no grace period.
 
-If the command exits by itself, it is started again on the next change. This
-makes `--restart` usable for commands that finish, such as a test run, when you
-want one run at startup and want a change to interrupt a run that is still in
-progress.
+If the command exits by itself, `watchman-make` will start it again on the next
+change. You can therefore also use `--restart` with a command that finishes,
+such as a test run, when you want it to run once at startup and want a change to
+interrupt a run that is still in progress.
 
 You must run `watchman-make` with one of `--target`, `--run` or `--restart`;
-they cannot be combined
+they cannot be combined.
