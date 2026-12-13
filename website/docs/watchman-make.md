@@ -103,5 +103,33 @@ changed that have filenames that match either of the patterns `*.c` or `*.h` at
 any level in the directory tree. When it triggers, `watchman-make` will execute
 `my_script.sh`.
 
-You must run `watchman-make` with either `--target` or `--run`, but they cannot
-be run together
+### Restarting a Command
+
+`--run` waits for your script to finish, so it cannot be used directly with a
+command that keeps running, such as a development server. Use `--restart` for
+those:
+
+```bash
+$ watchman-make -p '**/*.py' --restart 'python -m main'
+# Relative to /Users/wez/myproject
+# Changes to files matching **/*.py will restart `python -m main`
+# Start: `python -m main`
+# waiting for changes
+```
+
+The command is started right away, without waiting for a change, and its output
+is passed through to your terminal session. When a change is triggered,
+`watchman-make` stops the command and starts it again. Pressing Ctrl-C stops
+both.
+
+To stop the command, `watchman-make` sends `SIGTERM` to it and to every process
+that it started, and follows up with `SIGKILL` if any of them are still running
+after 5 seconds. On Windows the process tree is terminated immediately.
+
+If the command exits by itself, it is started again on the next change. This
+makes `--restart` usable for commands that finish, such as a test run, when you
+want one run at startup and want a change to interrupt a run that is still in
+progress.
+
+You must run `watchman-make` with one of `--target`, `--run` or `--restart`;
+they cannot be combined
