@@ -197,8 +197,12 @@ cpp_unittest(
     srcs = ["PduTest.cpp"],
     network_access = network_access_utils.none(),
     deps = [
+        "fbsource//xplat/folly:unit",
         "fbsource//xplat/folly/portability:gtest",
         "//watchman:pdu",
+        "//watchman:stream",
+        "//watchman/fs:fd",
+        "//watchman/thirdparty/jansson:jansson",
     ],
 )
 

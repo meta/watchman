@@ -536,6 +536,7 @@ cpp_library(
     ],
     deps = [
         "fbsource//xplat/folly:range",
+        "fbsource//xplat/folly:scope_guard",
         "fbsource//xplat/folly:string",
         ":bser",
         ":logging",
