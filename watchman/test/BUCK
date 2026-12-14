@@ -193,6 +193,16 @@ cpp_unittest(
 )
 
 cpp_unittest(
+    name = "pdu",
+    srcs = ["PduTest.cpp"],
+    network_access = network_access_utils.none(),
+    deps = [
+        "fbsource//xplat/folly/portability:gtest",
+        "//watchman:pdu",
+    ],
+)
+
+cpp_unittest(
     name = "bser",
     srcs = [
         "BserTest.cpp",
