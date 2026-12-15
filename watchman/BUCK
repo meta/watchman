@@ -746,6 +746,7 @@ cpp_library(
         "fbcode//watchman/fs:fd",
         "fbcode//watchman/thirdparty/wildmatch:wildmatch",
         "fbsource//third-party/fmt:fmt",
+        "fbsource//xplat/folly:constexpr_math",
         "fbsource//xplat/folly:scope_guard",
         "fbsource//xplat/folly:string",
     ],
