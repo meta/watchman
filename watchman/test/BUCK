@@ -247,7 +247,7 @@ cpp_unittest(
     deps = [
         "fbsource//xplat/folly/portability:gtest",
         "fbsource//xplat/folly/portability:windows",  # @manual
-        "fbsource//xplat/folly/test:test_utils",
+        "fbsource//xplat/folly/testing:test_utils",
         "//watchman:child_process",
     ],
 )
@@ -260,7 +260,7 @@ cpp_unittest(
     network_access = network_access_utils.none(),
     deps = [
         "fbsource//xplat/folly/portability:gtest",
-        "fbsource//xplat/folly/test:test_utils",
+        "fbsource//xplat/folly/testing:test_utils",
         "//watchman:result",
     ],
 )
@@ -327,7 +327,7 @@ cpp_unittest(
     network_access = network_access_utils.none(),
     deps = [
         "fbsource//xplat/folly/portability:gtest",
-        "fbsource//xplat/folly/test:test_utils",
+        "fbsource//xplat/folly/testing:test_utils",
         "//watchman:errors",
         "//watchman/saved_state:saved_state",
         "//watchman/test/lib:lib",
@@ -346,7 +346,7 @@ cpp_unittest(
         "fbsource//third-party/fmt:fmt",
         "fbsource//xplat/folly/portability:gmock",
         "fbsource//xplat/folly/portability:gtest",
-        "fbsource//xplat/folly/test:test_utils",
+        "fbsource//xplat/folly/testing:test_utils",
         "//watchman:parse",
         "//watchman:query",
         "//watchman/thirdparty/jansson:jansson",
@@ -362,7 +362,7 @@ cpp_unittest(
     deps = [
         "fbsource//xplat/folly/portability:gmock",
         "fbsource//xplat/folly/portability:gtest",
-        "fbsource//xplat/folly/test:test_utils",
+        "fbsource//xplat/folly/testing:test_utils",
         "//watchman:parse",
         "//watchman:query",
         "//watchman/thirdparty/jansson:jansson",
@@ -378,7 +378,7 @@ cpp_unittest(
     deps = [
         "fbsource//xplat/folly/portability:gmock",
         "fbsource//xplat/folly/portability:gtest",
-        "fbsource//xplat/folly/test:test_utils",
+        "fbsource//xplat/folly/testing:test_utils",
         "//watchman:parse",
         "//watchman:query",
         "//watchman/thirdparty/jansson:jansson",
@@ -413,8 +413,8 @@ cpp_unittest(
         "fbsource//xplat/folly/portability:stdlib",
         "fbsource//xplat/folly/portability:sys_types",
         "fbsource//xplat/folly/portability:unistd",
-        "fbsource//xplat/folly/test:test_utils",
         "fbsource//xplat/folly/testing:test_util",
+        "fbsource//xplat/folly/testing:test_utils",
         "//watchman:pathutils",
     ],
 )

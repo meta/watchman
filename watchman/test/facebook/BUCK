@@ -14,7 +14,7 @@ cpp_unittest(
     network_access = network_access_utils.none(),
     deps = [
         "fbsource//xplat/folly/portability:gtest",
-        "fbsource//xplat/folly/test:test_utils",
+        "fbsource//xplat/folly/testing:test_utils",
         "//watchman/facebook/saved_state:manifold_saved_state",
         "//watchman/thirdparty/jansson:jansson",
     ],
@@ -32,7 +32,7 @@ cpp_unittest(
     deps = [
         "fbsource//xplat/folly/logging:logging",
         "fbsource//xplat/folly/portability:gtest",
-        "fbsource//xplat/folly/test:test_utils",
+        "fbsource//xplat/folly/testing:test_utils",
         "//eden/common/utils:process_info_cache",
         "//watchman:client_context",
         "//watchman:config",
