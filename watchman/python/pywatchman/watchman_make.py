@@ -4,9 +4,12 @@
 # LICENSE file in the root directory of this source tree.
 
 import argparse
+import atexit
 import os
+import signal
 import subprocess
 import sys
+import time
 
 import pywatchman
 
@@ -34,6 +37,8 @@ class Target:
     we should execute the command.
     """
 
+    verb = "execute"
+
     def __init__(self, name, patterns, cmd):
         self.name = name
         self.patterns = patterns
@@ -53,8 +58,8 @@ class Target:
         query["since"] = client.query("clock", root_dir)["clock"]
 
         print(
-            "# Changes to files matching %s will execute `%s`"
-            % (" ".join(self.patterns), self.cmd),
+            "# Changes to files matching %s will %s `%s`"
+            % (" ".join(self.patterns), self.verb, self.cmd),
             file=sys.stderr,
         )
         client.query("subscribe", root_dir, self.name, query)
@@ -102,6 +107,100 @@ class RunTarget(Target):
 
     def __repr__(self):
         return "{runfile=%r pat=%r}" % (self.runfile, self.patterns)
+
+
+class RestartTarget(Target):
+    """Represents a long-running command that we keep running.
+
+    The command is started right away, and is stopped and started again
+    when we receive notifications for its subscription.
+    """
+
+    verb = "restart"
+
+    # Seconds to wait for the command to exit after SIGTERM, and again after
+    # SIGKILL.
+    STOP_TIMEOUT = 5
+
+    def __init__(self, name, cmd, patterns):
+        super(RestartTarget, self).__init__(name, patterns, cmd)
+        self.proc = None
+        # Start the command without waiting for the first change.
+        self.triggered = True
+
+    def __repr__(self):
+        return "{restart=%r pat=%r}" % (self.cmd, self.patterns)
+
+    def execute(self):
+        if not self.triggered:
+            return
+        self.triggered = False
+        self.stop()
+        print("# Start: `%s`" % self.cmd, file=sys.stderr)
+        # A session of its own lets us signal every process the shell started.
+        self.proc = subprocess.Popen(self.cmd, shell=True, start_new_session=True)
+
+    def stop(self):
+        if self.proc is None:
+            return
+        try:
+            stopped = self.stop_tree() if os.name == "nt" else self.stop_group()
+        finally:
+            self.proc = None
+        if not stopped:
+            print("# Could not stop `%s`" % self.cmd, file=sys.stderr)
+
+    def stop_tree(self):
+        if self.proc.poll() is None:
+            # /T also ends the processes that the shell started.
+            subprocess.call(
+                ["taskkill", "/F", "/T", "/PID", str(self.proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                self.proc.wait(self.STOP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                return False
+        return True
+
+    def stop_group(self):
+        # The shell leads the session, so its pid is also the process group id.
+        pgid = self.proc.pid
+        try:
+            return self.group_exited(pgid, signal.SIGTERM) or self.group_exited(
+                pgid, signal.SIGKILL
+            )
+        except (KeyboardInterrupt, SystemExit):
+            # Do not leave the command behind when the wait is interrupted.
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except OSError:
+                pass
+            raise
+
+    def group_exited(self, pgid, sig):
+        """Signal the process group, then wait for all of its members to exit."""
+        deadline = time.monotonic() + self.STOP_TIMEOUT
+        while True:
+            try:
+                os.killpg(pgid, sig)
+            except ProcessLookupError:
+                return True
+            except PermissionError:
+                # macOS reports a group that only has zombies left this way.
+                pass
+            # Reap the shell so that it stops counting as a member of the group.
+            self.proc.poll()
+            if time.monotonic() > deadline:
+                return False
+            # From here on, only check whether the group still has members.
+            sig = 0
+            time.sleep(0.05)
+
+
+def exit_on_signal(signum, frame):
+    sys.exit(128 + signum)
 
 
 class DefineTarget(argparse.Action):
@@ -162,6 +261,9 @@ for those targets or provide a script to run.
 watchman-make will then trigger the build for the given targets or
 run the provided script as changes are detected.
 
+For a command that keeps running, such as a development server, use --restart:
+watchman-make starts it at startup and restarts it as changes are detected.
+
 """,
     )
     parser.add_argument(
@@ -200,7 +302,7 @@ path to a tool or script.
         nargs="+",
         help="""
 Define filename matching patterns that will be used to trigger the next
---target definition.
+--target definition, or the --run or --restart command.
 
 The pattern syntax is wildmatch style; globbing with recursive matching
 via '**'.
@@ -227,6 +329,15 @@ The script that should be run when changes are detected
 """,
     )
     parser.add_argument(
+        "--restart",
+        type=str,
+        help="""
+A long-running command, such as a development server, to keep running.  It is
+started right away, and is stopped and started again when changes are detected.
+Cannot be combined with --target or --run.
+""",
+    )
+    parser.add_argument(
         "--connect-timeout",
         type=float,
         default=600,
@@ -238,7 +349,13 @@ value is 600 seconds.
     )
     args = parser.parse_args()
 
-    if args.target is None and args.run is None:
+    if args.restart is not None:
+        if args.target is not None or args.run is not None:
+            parser.error("--restart cannot be combined with --target or --run")
+        if not args.pattern:
+            parser.error("no patterns were specified for --restart")
+
+    if args.target is None and args.run is None and args.restart is None:
         print(
             "# No run script or targets were specified, nothing to do.", file=sys.stderr
         )
@@ -248,6 +365,16 @@ value is 600 seconds.
         args.target = []
         if args.run is not None:
             args.target.append(RunTarget("RunTarget", args.run, args.pattern))
+        if args.restart is not None:
+            restart = RestartTarget("RestartTarget", args.restart, args.pattern)
+            args.target.append(restart)
+            # The command is outside our session, so stop it however we exit.
+            atexit.register(restart.stop)
+            for name in ("SIGTERM", "SIGHUP"):
+                sig = getattr(signal, name, None)
+                # Leave an ignored signal alone, as nohup relies on that.
+                if sig is not None and signal.getsignal(sig) != signal.SIG_IGN:
+                    signal.signal(sig, exit_on_signal)
 
     targets = {}
     client = pywatchman.client(timeout=args.connect_timeout)
@@ -262,6 +389,10 @@ value is 600 seconds.
     except pywatchman.CommandError as ex:
         print("watchman:", str(ex), file=sys.stderr)
         sys.exit(1)
+
+    # Only a restart target is triggered this early.
+    for t in targets.values():
+        t.execute()
 
     print("# waiting for changes", file=sys.stderr)
     while True:
