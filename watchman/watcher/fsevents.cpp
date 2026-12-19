@@ -39,6 +39,16 @@ namespace {
 // If that limit is exceeded, it will fail.
 constexpr inline size_t kMaxExclusions = 8;
 
+// Journal replays in a row that may lose sync before one catches up. A replay
+// floods the stream with old events, so a watcher that dropped events once can
+// drop them again during the replay; after this many tries a crawl is cheaper.
+constexpr inline int kMaxResyncAttempts = 3;
+
+// How long a cookie sync must wait without any event before the stream counts
+// as silent. Shorter sync timeouts cannot tell a silent stream from a slow
+// fseventsd, and replacing a healthy stream costs a recrawl.
+constexpr inline std::chrono::seconds kMinSilenceBeforeReplacing{5};
+
 struct CFDeleter {
   void operator()(CFTypeRef ref) {
     CFRelease(ref);
@@ -56,8 +66,15 @@ struct FSEventsStream {
   // FSEventsThread holds a strong reference while callbacks can run.
   std::weak_ptr<Root> root;
   FSEventsWatcher* watcher;
+  // The newest event delivered intact, or 0 if there is none. A stream that
+  // replays the journal starts at its resync point, so losing sync again
+  // before it delivers anything resumes there instead of at event 0, which
+  // would replay fseventsd's entire journal.
   FSEventStreamEventId last_good{0};
   FSEventStreamEventId since{0};
+  // Journal replays in a row, ending with this stream, that lost sync before
+  // catching up.
+  int resync_attempt{0};
   bool lost_sync{false};
   bool inject_drop{false};
   bool event_id_wrapped{false};
@@ -67,7 +84,10 @@ struct FSEventsStream {
       const std::shared_ptr<Root>& root,
       FSEventsWatcher* watcher,
       FSEventStreamEventId since)
-      : root{root}, watcher{watcher}, since{since} {}
+      : root{root},
+        watcher{watcher},
+        last_good{since == kFSEventStreamEventIdSinceNow ? 0 : since},
+        since{since} {}
   ~FSEventsStream();
 };
 
@@ -77,6 +97,20 @@ FSEventsStream::~FSEventsStream() {
     FSEventStreamInvalidate(stream);
     FSEventStreamRelease(stream);
   }
+}
+
+// Gives up on resyncing from the journal and crawls the root instead. The
+// stream stays in use: events after the drop are still good, and the crawl
+// covers what was lost. Leaving lost_sync set would make it ignore every
+// later event, because a lost stream waits for a replacement that will never
+// come.
+static void recrawlInsteadOfResync(
+    FSEventsStream* stream,
+    const std::shared_ptr<Root>& root,
+    const char* why) {
+  stream->lost_sync = false;
+  stream->resync_attempt = 0;
+  root->scheduleRecrawl(why);
 }
 
 static const flag_map kflags[] = {
@@ -174,6 +208,9 @@ void FSEventsWatcher::fse_callback(
   std::vector<watchman_fsevent> items;
   auto watcher = stream->watcher;
 
+  watcher->streamActiveAt_.store(
+      std::chrono::steady_clock::now().time_since_epoch().count(),
+      std::memory_order_release);
   stream->watcher->totalEventsSeen_.fetch_add(
       numEvents, std::memory_order_relaxed);
   if (stream->watcher->ringBuffer_) {
@@ -187,6 +224,8 @@ void FSEventsWatcher::fse_callback(
   if (!stream->lost_sync) {
     // This is to facilitate testing via debug-fsevents-inject-drop.
     if (stream->inject_drop) {
+      // Fires once: a stream that falls back to a recrawl stays in use.
+      stream->inject_drop = false;
       stream->lost_sync = true;
       log_drop_event(root, false);
       goto do_resync;
@@ -199,9 +238,8 @@ void FSEventsWatcher::fse_callback(
       if ((eventFlags[i] &
            (kFSEventStreamEventFlagUserDropped |
             kFSEventStreamEventFlagKernelDropped)) != 0) {
-        // We don't ever need to clear lost_sync as the code below will either
-        // set up a new stream instance with it cleared, or will recrawl and
-        // set up a whole new state for the recrawled instance.
+        // The code below either replaces this stream with one that has
+        // lost_sync cleared, or clears it here and recrawls.
         stream->lost_sync = true;
 
         log_drop_event(
@@ -215,7 +253,29 @@ void FSEventsWatcher::fse_callback(
                 ERR,
                 "fsevents lost sync and the event_ids wrapped, so "
                 "we have no choice but to do a full recrawl\n");
-            // Allow the Dropped event to propagate and trigger a recrawl
+            recrawlInsteadOfResync(
+                stream, root, "fsevents lost sync and the event ids wrapped");
+            goto propagate;
+          }
+
+          if (stream->last_good == 0 ||
+              stream->resync_attempt >= kMaxResyncAttempts) {
+            // Resyncing from event 0 makes fseventsd replay its entire
+            // journal, which can keep it busy for many minutes, and a replay
+            // that keeps losing sync never catches up. Crawling this root is
+            // cheaper than either.
+            logf(
+                ERR,
+                "fsevents lost sync {}, falling back to a regular recrawl\n",
+                stream->last_good == 0
+                    ? std::string("before delivering any event")
+                    : fmt::format(
+                          "during {} journal replays in a row",
+                          stream->resync_attempt));
+            recrawlInsteadOfResync(
+                stream,
+                root,
+                "fsevents lost sync and could not resync from the journal");
             goto propagate;
           }
 
@@ -224,9 +284,7 @@ void FSEventsWatcher::fse_callback(
             // is safe for us to proceed with changing watcher->stream.
             // Attempt to set up a new stream to resync from the last-good
             // event.  If successful, that will replace the current stream.
-            // If we fail, then we allow the UserDropped event to propagate
-            // to the consumer thread which has existing logic to schedule
-            // a recrawl.
+            // If we fail, we recrawl instead.
             std::optional<w_string> failure_reason;
             auto replacement = fse_stream_make(
                 root, watcher, stream->last_good, failure_reason);
@@ -237,8 +295,15 @@ void FSEventsWatcher::fse_callback(
                   "Failed to rebuild fsevent stream ({}) while trying to "
                   "resync, falling back to a regular recrawl\n",
                   failure_reason ? *failure_reason : w_string{});
-              // Allow the UserDropped event to propagate and trigger a recrawl
+              recrawlInsteadOfResync(
+                  stream, root, "fsevents could not rebuild its stream");
               goto propagate;
+            }
+
+            replacement->resync_attempt = stream->resync_attempt + 1;
+            if (watcher->injectDropsAfterResync_.load() > 0) {
+              --watcher->injectDropsAfterResync_;
+              replacement->inject_drop = true;
             }
 
             if (!FSEventStreamStart(replacement->stream)) {
@@ -246,14 +311,18 @@ void FSEventsWatcher::fse_callback(
                   ERR,
                   "FSEventStreamStart failed while trying to "
                   "resync, falling back to a regular recrawl\n");
-              // Allow the UserDropped event to propagate and trigger a recrawl
+              recrawlInsteadOfResync(
+                  stream, root, "fsevents could not start its stream");
               goto propagate;
             }
 
             logf(
                 ERR,
-                "Lost sync, so resync from last_good event {}\n",
-                stream->last_good);
+                "Lost sync, so resync from last_good event {} "
+                "(replay {} of at most {})\n",
+                stream->last_good,
+                replacement->resync_attempt,
+                kMaxResyncAttempts);
 
             // mark the replacement as the winner
             std::swap(watcher->stream_, replacement);
@@ -289,6 +358,7 @@ propagate:
           "up on {} events)\n",
           eventIds[i],
           eventIds[i] - stream->since);
+      stream->resync_attempt = 0;
       continue;
     }
 
@@ -499,6 +569,9 @@ void FSEventsWatcher::FSEventsThread(const std::shared_ptr<Root>& root) {
     if (fdref) {
       CFFileDescriptorInvalidate(fdref.get());
     }
+    if (requestSource_) {
+      CFRunLoopSourceInvalidate(requestSource_);
+    }
   };
   auto fdctx = CFFileDescriptorContext();
 
@@ -529,6 +602,21 @@ void FSEventsWatcher::FSEventsThread(const std::shared_ptr<Root>& root) {
       CFRunLoopAddSource(
           CFRunLoopGetCurrent(), fdsrc.get(), kCFRunLoopDefaultMode);
     }
+
+    auto requestCtx = CFRunLoopSourceContext();
+    requestCtx.info = this;
+    requestCtx.perform = performRequests;
+    requestSource_ = CFRunLoopSourceCreate(nullptr, 0, &requestCtx);
+    if (!requestSource_) {
+      root->failure_reason =
+          w_string("CFRunLoopSourceCreate failed", W_STRING_UNICODE);
+      logf(ERR, "fse_thread failed: CFRunLoopSourceCreate");
+      return;
+    }
+    CFRunLoopAddSource(
+        CFRunLoopGetCurrent(), requestSource_, kCFRunLoopDefaultMode);
+    runLoop_ = static_cast<CFRunLoopRef>(
+        const_cast<void*>(CFRetain(CFRunLoopGetCurrent())));
 
     stream_ = fse_stream_make(
         root, this, kFSEventStreamEventIdSinceNow, root->failure_reason);
@@ -589,7 +677,14 @@ FSEventsWatcher::FSEventsWatcher(
   }
 }
 
-FSEventsWatcher::~FSEventsWatcher() = default;
+FSEventsWatcher::~FSEventsWatcher() {
+  if (requestSource_) {
+    CFRelease(requestSource_);
+  }
+  if (runLoop_) {
+    CFRelease(runLoop_);
+  }
+}
 
 bool FSEventsWatcher::start(const std::shared_ptr<Root>& root) {
   // Spin up the fsevents processing thread; it owns a ref on the root
@@ -682,6 +777,90 @@ folly::SemiFuture<folly::Unit> FSEventsWatcher::flushPendingEvents() {
   wlock->syncs.push_back(std::move(p));
   fseCond_.notify_one();
   return std::move(f);
+}
+
+void FSEventsWatcher::cookieSyncTimedOut(
+    std::chrono::steady_clock::time_point syncStart) {
+  if (std::chrono::steady_clock::now() - syncStart <
+      kMinSilenceBeforeReplacing) {
+    return;
+  }
+  if (streamActiveAt_.load(std::memory_order_acquire) >=
+      syncStart.time_since_epoch().count()) {
+    // Events are arriving, so the sync is slow for another reason, such as a
+    // long crawl, or the stream was replaced after the sync began. A new
+    // stream would not help.
+    return;
+  }
+  // Writing the cookie file produced no event at all. The stream can go
+  // silent without an error, for example when fseventsd exits and launchd
+  // restarts it, and it never recovers on its own.
+  if (!replaceStreamRequested_.exchange(true)) {
+    wakeFSEventsThread();
+  }
+}
+
+void FSEventsWatcher::wakeFSEventsThread() {
+  auto wlock = items_.lock();
+  if (requestSource_) {
+    CFRunLoopSourceSignal(requestSource_);
+    CFRunLoopWakeUp(runLoop_);
+  }
+}
+
+void FSEventsWatcher::performRequests(void* info) {
+  auto watcher = static_cast<FSEventsWatcher*>(info);
+
+  std::vector<folly::Promise<folly::Unit>> silenced;
+  std::swap(silenced, *watcher->silenceRequests_.lock());
+  if (!silenced.empty()) {
+    FSEventStreamStop(watcher->stream_->stream);
+    for (auto& promise : silenced) {
+      promise.setValue();
+    }
+  }
+
+  if (watcher->replaceStreamRequested_.exchange(false)) {
+    watcher->replaceSilentStream();
+  }
+}
+
+void FSEventsWatcher::replaceSilentStream() {
+  auto root = stream_->root.lock();
+  if (!root) {
+    return;
+  }
+
+  std::optional<w_string> failure_reason;
+  auto replacement = fse_stream_make(
+      root, this, kFSEventStreamEventIdSinceNow, failure_reason);
+  if (!replacement) {
+    logf(
+        ERR,
+        "Failed to replace the silent fsevent stream ({}), will try again "
+        "after the next sync timeout\n",
+        failure_reason ? *failure_reason : w_string{});
+    return;
+  }
+  if (!FSEventStreamStart(replacement->stream)) {
+    logf(
+        ERR,
+        "FSEventStreamStart failed while replacing the silent fsevent "
+        "stream, will try again after the next sync timeout\n");
+    return;
+  }
+
+  logf(
+      ERR,
+      "fsevent stream delivered no events during a sync that timed out, "
+      "so it was replaced\n");
+  std::swap(stream_, replacement);
+  streamActiveAt_.store(
+      std::chrono::steady_clock::now().time_since_epoch().count(),
+      std::memory_order_release);
+  // The new stream only reports changes from now on; a crawl finds the ones
+  // the old stream missed.
+  root->scheduleRecrawl("the fsevent stream stopped delivering events");
 }
 
 Watcher::WaitNotifyResult FSEventsWatcher::waitNotify(int timeoutms) {
@@ -873,14 +1052,20 @@ void FSEventsWatcher::clearDebugInfo() {
 static RegisterWatcher<FSEventsWatcher> reg("fsevents");
 
 // A helper command to facilitate testing that we can successfully
-// resync the stream.
+// resync the stream. An optional count makes that many streams in a row
+// report a drop: the current one and each replacement after it.
 UntypedResponse FSEventsWatcher::cmd_debug_fsevents_inject_drop(
     Client* client,
     const json_ref& args) {
   /* resolve the root */
-  if (json_array_size(args) != 2) {
+  auto nargs = json_array_size(args);
+  if (nargs != 2 && nargs != 3) {
     throw ErrorResponse(
         "wrong number of arguments for 'debug-fsevents-inject-drop'");
+  }
+  int64_t count = nargs == 3 ? args.array()[2].asInt() : 1;
+  if (count < 1) {
+    throw ErrorResponse("debug-fsevents-inject-drop count must be at least 1");
   }
 
   auto root = resolveRoot(client, args);
@@ -900,6 +1085,7 @@ UntypedResponse FSEventsWatcher::cmd_debug_fsevents_inject_drop(
     auto wlock = watcher->items_.lock();
     last_good = watcher->stream_->last_good;
     watcher->stream_->inject_drop = true;
+    watcher->injectDropsAfterResync_ = static_cast<int>(count - 1);
   }
 
   UntypedResponse resp;
@@ -909,6 +1095,37 @@ UntypedResponse FSEventsWatcher::cmd_debug_fsevents_inject_drop(
 W_CMD_REG(
     "debug-fsevents-inject-drop",
     FSEventsWatcher::cmd_debug_fsevents_inject_drop,
+    CMD_DAEMON,
+    w_cmd_realpath_root);
+
+// A helper command to test recovery from a stream that stops delivering
+// events without reporting an error, as streams do when fseventsd exits.
+// Stops the stream behind the watcher's back.
+UntypedResponse FSEventsWatcher::cmd_debug_fsevents_silence_stream(
+    Client* client,
+    const json_ref& args) {
+  if (json_array_size(args) != 2) {
+    throw ErrorResponse(
+        "wrong number of arguments for 'debug-fsevents-silence-stream'");
+  }
+
+  auto root = resolveRoot(client, args);
+
+  auto watcher = watcherFromRoot(root);
+  if (!watcher) {
+    throw ErrorResponse("root is not using the fsevents watcher");
+  }
+
+  auto [promise, future] = folly::makePromiseContract<folly::Unit>();
+  watcher->silenceRequests_.lock()->push_back(std::move(promise));
+  watcher->wakeFSEventsThread();
+  std::move(future).get(std::chrono::seconds(10));
+
+  return UntypedResponse{};
+}
+W_CMD_REG(
+    "debug-fsevents-silence-stream",
+    FSEventsWatcher::cmd_debug_fsevents_silence_stream,
     CMD_DAEMON,
     w_cmd_realpath_root);
 
