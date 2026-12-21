@@ -22,7 +22,6 @@ cpp_library(
         "WatchmanStructuredLogger.h",
     ],
     deps = [
-        "fbsource//xplat/folly:indestructible",
         "//eden/common/telemetry/facebook:xplat_logger_core",
         "//eden/fs/telemetry:xplat_logger",
         "//fb303:service_data",
@@ -32,6 +31,7 @@ cpp_library(
         "//watchman/telemetry/facebook:xplat_logger",  # @manual
     ],
     exported_deps = [
+        "fbsource//xplat/folly:indestructible",
         "fbsource//xplat/folly:stop_watch",
         "fbsource//xplat/folly:thread_local",
         "fbsource//xplat/folly/portability:sys_types",
