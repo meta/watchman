@@ -1052,9 +1052,14 @@ folly::SemiFuture<CookieSync::SyncResult> InMemoryView::sync(
 CookieSync::SyncResult InMemoryView::syncToNowCookies(
     const std::shared_ptr<Root>& root,
     std::chrono::milliseconds timeout) {
+  auto syncStart = std::chrono::steady_clock::now();
   try {
     return root->cookies.syncToNow(timeout);
   } catch (const std::system_error& exc) {
+    if (exc.code() == error_code::timed_out) {
+      watcher_->cookieSyncTimedOut(syncStart);
+    }
+
     auto cookieDirs = root->cookies.cookieDirs();
 
     if (exc.code() == error_code::no_such_file_or_directory ||
