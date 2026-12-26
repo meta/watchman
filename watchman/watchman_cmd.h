@@ -31,7 +31,9 @@ void w_cmd_realpath_root(watchman::Command& command);
 // root_files should be derived from a call to cfg_compute_root_files, and it
 // should not be null.  cfg_compute_root_files ensures that .watchmanconfig is
 // first in the returned list of files.  This is important because it is the
-// definitive indicator for the location of the project root.
+// definitive indicator for the location of the project root.  If no directory
+// has it, the closest one that has any of the other files is the project root,
+// whatever their order in the list.
 bool find_project_root(
     const json_ref& root_files,
     w_string_piece& resolved,
