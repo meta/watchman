@@ -7,6 +7,7 @@
 # pyre-unsafe
 
 
+import itertools
 import os
 
 import pywatchman
@@ -90,6 +91,28 @@ class TestWatchProject(WatchmanTestCase.WatchmanTestCase):
         self.runProjectTests(
             {"root_files": [".git", ".hg", ".jj", ".foo", ".bar"]}, expect
         )
+
+    def test_watchProjectNested(self) -> None:
+        root_files = [".git", ".hg", ".jj"]
+        with WatchmanInstance.Instance(config={"root_files": root_files}) as inst:
+            inst.start()
+            client = self.getClient(inst)
+
+            # The closest root file wins, whatever its position in root_files
+            for outer, inner in itertools.permutations(root_files, 2):
+                d = self.mkdtemp(suffix=f"-{inner}-in-{outer}")
+                project = os.path.join(d, "a", "b")
+                dir_to_watch = os.path.join(project, "c")
+                os.makedirs(dir_to_watch, 0o777)
+                self.touchRelative(d, outer)
+                self.touchRelative(project, inner)
+
+                res = client.query("watch-project", dir_to_watch)
+
+                self.assertEqual(
+                    norm_absolute_path(project), norm_absolute_path(res["watch"])
+                )
+                self.assertEqual("c", res["relative_path"])
 
     def test_watchProjectWatchmanConfig(self) -> None:
         expect = [
