@@ -167,6 +167,7 @@ cpp_unittest(
     ],
     network_access = network_access_utils.none(),
     deps = [
+        "fbsource//third-party/fmt:fmt",
         "fbsource//xplat/folly/portability:gtest",
         "//watchman:string",
     ],
