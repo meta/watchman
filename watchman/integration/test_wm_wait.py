@@ -42,6 +42,22 @@ class TestWatchmanWait(WatchmanTestCase.WatchmanTestCase):
         files = [f.rstrip() for f in stdout.split("\n")]
         self.assertFileListContains(files, expected)
 
+    def assertWaitedFileListEquals(self, stdout, expected) -> None:
+        stdout = stdout.decode("utf-8").rstrip()
+        files = [f.rstrip() for f in stdout.split("\n")] if stdout else []
+        self.assertFileListsEqual(files, expected)
+
+    def assertWaitForWmWaitSubscription(self, root, name) -> None:
+        """Wait until watchman-wait has subscribed to root, so that any
+        change made afterwards is guaranteed to be reported."""
+        self.assertWaitForWmWaitWatch(root)
+
+        def subscribed() -> bool:
+            out = self.watchmanCommand("debug-get-subscriptions", root)
+            return name in {sub["info"]["name"] for sub in out["subscribers"]}
+
+        self.assertWaitFor(subscribed, message="%s was not subscribed" % name)
+
     def assertWaitForWmWaitWatch(self, root) -> None:
         """Wait for the specified root to appear in the watch list;
         watchman-wait will initiate that asynchronously and we have
@@ -109,3 +125,34 @@ class TestWatchmanWait(WatchmanTestCase.WatchmanTestCase):
 
         (stdout, stderr) = wmwait.communicate()
         self.assertWaitedFileList(stdout, ["../a/afoo", "../a/asub", "bfoo", "bsub"])
+
+    def checkWaitForFile(self, root, watched_root) -> None:
+        src_dir = os.path.join(root, "src")
+        nested_dir = os.path.join(src_dir, "nested")
+        os.makedirs(nested_dir)
+        self.touchRelative(src_dir, "config")
+        target = os.path.join(src_dir, "config")
+
+        wmwait = self.spawnWatchmanWait(
+            ["--relative", root, "--max-events", "8", "-t", "3", target]
+        )
+        self.assertWaitForWmWaitSubscription(watched_root, target)
+
+        # A file with the same name in a subdirectory is not the target
+        self.touchRelative(nested_dir, "config")
+        self.removeRelative(src_dir, "config")
+
+        (stdout, stderr) = wmwait.communicate()
+        self.assertWaitedFileListEquals(stdout, ["src/config"])
+
+    def test_wait_file(self) -> None:
+        # With no project above it, the file's parent dir is the watched root
+        root = self.mkdtemp()
+        self.checkWaitForFile(root, os.path.join(root, "src"))
+
+    def test_wait_file_in_project(self) -> None:
+        # Inside a project, the file's parent dir is the query's relative root
+        root = self.mkdtemp()
+        with open(os.path.join(root, ".watchmanconfig"), "w") as f:
+            f.write("{}")
+        self.checkWaitForFile(root, root)

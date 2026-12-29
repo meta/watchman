@@ -21,6 +21,7 @@ class Subscription:
     relpath = None  # Offset to dir of interest
     name = None  # Our name for this subscription
     path = None
+    dir_to_watch = None  # Dir passed to watch-project
 
     def __init__(self, path):
         if path in subscriptions:
@@ -45,7 +46,7 @@ Perhaps you should use the --pattern option?"""
         )
 
     def start(self, client):
-        dir_to_watch = self.path
+        self.dir_to_watch = self.path
         if args.pattern:
             expr = ["anyof"]
             for p in args.pattern:
@@ -53,12 +54,14 @@ Perhaps you should use the --pattern option?"""
         else:
             expr = ["true"]
         if not os.path.isdir(self.path):
-            # Need to watch its parent
-            dir_to_watch = os.path.dirname(self.path)
-            expr = ["name", os.path.basename(self.path)]
+            # Need to watch its parent. Match the file's path within it, not
+            # just its basename, which would also match a file of the same
+            # name in any subdirectory
+            self.dir_to_watch = os.path.dirname(self.path)
+            expr = ["name", os.path.basename(self.path), "wholename"]
 
         query = {"expression": expr, "fields": args.fields}
-        watch = client.query("watch-project", dir_to_watch)
+        watch = client.query("watch-project", self.dir_to_watch)
         if "warning" in watch:
             print("WARNING: ", watch["warning"], file=sys.stderr)
 
@@ -73,8 +76,10 @@ Perhaps you should use the --pattern option?"""
 
     def formatField(self, fname, val):
         if fname == "name":
-            # Respect the --relative path printing option
-            return os.path.relpath(os.path.join(self.name, val), args.relative)
+            # Names are relative to the watched dir, which for a file is its
+            # parent. Respect the --relative path printing option
+            path = os.path.join(self.dir_to_watch, val)
+            return os.path.relpath(path, args.relative)
         # otherwise just make sure it's a string so that we can join it
         return str(val)
 
