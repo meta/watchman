@@ -881,6 +881,7 @@ cpp_library(
     link_whole = True,
     deps = [
         "fbsource//third-party/cpptoml:cpptoml",
+        "fbsource//xplat/folly:conv",
         "fbsource//xplat/folly:exception",
         "fbsource//xplat/folly:fbstring",
         "fbsource//xplat/folly:map_util",
@@ -889,7 +890,6 @@ cpp_library(
         "fbsource//xplat/folly:stop_watch",
         "fbsource//xplat/folly:string",
         "fbsource//xplat/folly:synchronized",
-        "fbsource//xplat/folly/chrono:conv",
         "fbsource//xplat/folly/futures:core",
         "fbsource//xplat/folly/io/async:async_base",
         "fbsource//xplat/folly/io/async:async_socket",
