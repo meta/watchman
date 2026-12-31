@@ -47,6 +47,9 @@ class FSEventsWatcher : public Watcher {
 
   folly::SemiFuture<folly::Unit> flushPendingEvents() override;
 
+  void cookieSyncTimedOut(
+      std::chrono::steady_clock::time_point syncStart) override;
+
   std::unique_ptr<DirHandle> startWatchDir(
       const std::shared_ptr<Root>& root,
       const char* path) override;
@@ -65,8 +68,16 @@ class FSEventsWatcher : public Watcher {
   static UntypedResponse cmd_debug_fsevents_inject_drop(
       Client* client,
       const json_ref& args);
+  static UntypedResponse cmd_debug_fsevents_silence_stream(
+      Client* client,
+      const json_ref& args);
 
  private:
+  // Asks the fsevents thread to run performRequests.
+  void wakeFSEventsThread();
+  // Runs on the fsevents thread, which owns stream_.
+  static void performRequests(void* info);
+  void replaceSilentStream();
   static std::unique_ptr<FSEventsStream> fse_stream_make(
       const std::shared_ptr<Root>& root,
       FSEventsWatcher* watcher,
@@ -94,6 +105,22 @@ class FSEventsWatcher : public Watcher {
   folly::Synchronized<Items, std::mutex> items_;
 
   std::unique_ptr<FSEventsStream> stream_;
+  // The fsevents thread's run loop and a source that wakes it to run
+  // performRequests. Set under items_ before start() returns; owned here so
+  // other threads can signal them after the thread exits.
+  CFRunLoopRef runLoop_{nullptr};
+  CFRunLoopSourceRef requestSource_{nullptr};
+  // When the stream last delivered events or replaced a silent one, in
+  // steady_clock ticks.
+  std::atomic<std::chrono::steady_clock::rep> streamActiveAt_{0};
+  // Set when a cookie sync timed out while no stream delivered events.
+  std::atomic<bool> replaceStreamRequested_{false};
+  // debug-fsevents-silence-stream callers waiting for the stream to stop.
+  folly::Synchronized<std::vector<folly::Promise<folly::Unit>>, std::mutex>
+      silenceRequests_;
+  // For debug-fsevents-inject-drop: how many more replacement streams should
+  // also report a drop, so tests can make journal replays fail in a row.
+  std::atomic<int> injectDropsAfterResync_{0};
   const bool attemptResyncOnDrop_{false};
   const bool hasFileWatching_{false};
   const bool enableStreamFlush_{true};
