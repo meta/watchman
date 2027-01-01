@@ -147,28 +147,30 @@ W_CMD_REG(
     nullptr);
 
 // For each directory component in candidate_dir to the root of the filesystem,
-// look for root_file.  If root_file is present, update relpath to reflect the
-// relative path to the original value of candidate_dir and return true.  If
-// not found, return false. candidate_dir is modified by this function if
+// look for each of root_files.  If any is present, update relpath to reflect
+// the relative path to the original value of candidate_dir and return true.  If
+// none is found, return false. candidate_dir is modified by this function if
 // return true.
 static bool find_file_in_dir_tree(
-    const w_string& root_file,
+    const std::vector<w_string>& root_files,
     w_string_piece& candidate_dir,
     w_string_piece& relpath) {
   w_string_piece current_dir(candidate_dir);
   while (true) {
-    auto projPath = w_string::pathCat({current_dir, root_file});
+    for (auto& root_file : root_files) {
+      auto projPath = w_string::pathCat({current_dir, root_file});
 
-    if (w_path_exists(projPath.c_str())) {
-      // Got a match
-      relpath = w_string_piece(candidate_dir);
-      if (candidate_dir.size() == current_dir.size()) {
-        relpath = w_string_piece();
-      } else {
-        relpath.advance(current_dir.size() + 1);
-        candidate_dir = current_dir;
+      if (w_path_exists(projPath.c_str())) {
+        // Got a match
+        relpath = w_string_piece(candidate_dir);
+        if (candidate_dir.size() == current_dir.size()) {
+          relpath = w_string_piece();
+        } else {
+          relpath.advance(current_dir.size() + 1);
+          candidate_dir = current_dir;
+        }
+        return true;
       }
-      return true;
     }
 
     auto parent = current_dir.dirName();
@@ -186,14 +188,18 @@ bool find_project_root(
   if (!root_files.isArray()) {
     return false;
   }
-  for (auto& item : root_files.array()) {
-    auto name = json_to_w_string(item);
 
-    if (find_file_in_dir_tree(name, resolved, relpath)) {
-      return true;
-    }
+  // The first entry, .watchmanconfig, is definitive: a directory that has it is
+  // the project root even if a closer one has another of the root_files.
+  std::vector<w_string> definitive;
+  std::vector<w_string> others;
+  for (auto& item : root_files.array()) {
+    auto& files = definitive.empty() ? definitive : others;
+    files.push_back(json_to_w_string(item));
   }
-  return false;
+
+  return find_file_in_dir_tree(definitive, resolved, relpath) ||
+      find_file_in_dir_tree(others, resolved, relpath);
 }
 
 void check_no_watchman(w_string resolved_root) {
